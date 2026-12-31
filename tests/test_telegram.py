@@ -9,10 +9,10 @@ import pytest
 from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendRichMessage
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
 
-from app.config import Settings
-from app.factory import create_app
-from app.keyboards.catalog import CatalogCB
-from app.views import card
+from loyo.config import Settings
+from loyo.factory import create_app
+from loyo.telegram.keyboards.catalog import CatalogCB
+from loyo.telegram.views import card
 
 
 def test_settings_and_escaping():
@@ -295,9 +295,9 @@ async def test_receipt_paths(chat, monkeypatch, sessions):
 
     from sqlalchemy.exc import IntegrityError
 
-    from app.models.purchase import TaxReceipt
-    from app.services.purchases import now
-    from app.services.receipts import ReceiptError, Receipts
+    from loyo.services.purchases import now
+    from loyo.services.receipts import ReceiptError, Receipts
+    from loyo.storage.models.purchase import TaxReceipt
 
     send, uid, admin = chat
     cash = f"cash{uid}"

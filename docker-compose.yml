@@ -1,6 +1,8 @@
 services:
   bot:
-    build: .
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
     env_file: ${ENV_FILE:-.env}
     depends_on:
       migrate:
@@ -12,7 +14,9 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: .
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
     environment:
       DATABASE_URL: ${DB_DSN:?Set DB_DSN}
     command: ["alembic", "upgrade", "head"]

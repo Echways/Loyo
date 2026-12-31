@@ -1,6 +1,6 @@
 # Эксплуатация Loyo
 
-[Главная](../README.md) · [Пример конфигурации](../.env.template)
+[Главная](../README.md) · [Пример конфигурации](../deploy/.env.template)
 
 ## Перед открытием
 
@@ -65,16 +65,16 @@
 
 ```sh
 uv sync --locked
-uv run --env-file .env alembic upgrade head
-uv run --env-file .env python app_run.py
+uv run --env-file .env alembic -c db/alembic.ini upgrade head
+uv run --env-file .env python -m loyo
 ```
 
 Тесты с подключением к сервисам записывают данные. Выделите для них отдельную пустую базу и Redis, задайте TEST_DATABASE_URL и TEST_REDIS_URL. Без этих переменных интеграционные проверки будут пропущены.
 
 ```sh
 export DATABASE_URL="${TEST_DATABASE_URL:?}"
-uv run --locked alembic upgrade head
-uv run --locked alembic check
+uv run --locked alembic -c db/alembic.ini upgrade head
+uv run --locked alembic -c db/alembic.ini check
 make lint
 make test
 ```

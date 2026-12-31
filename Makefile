@@ -5,7 +5,7 @@ help:
 	@echo "make create-env | build | start | up | down | rebuild | full | migrate | logs | logs-bot | shell | ps | test | lint | format"
 
 create-env:
-	@test -e .env || install -m 600 .env.template .env
+	@test -e .env || install -m 600 deploy/.env.template .env
 
 build:
 	$(COMPOSE) build
