@@ -33,16 +33,16 @@ async def create(
         raise ValueError(f"Доступно бонусов: {user.bonus_points}.")
     if purchase_id and await session.get(Pending, purchase_id):
         raise ValueError("Заявка уже создана. Для новой покупки откройте каталог.")
-    fields = dict(
-        purchase_id=purchase_id or uuid4().hex,
-        user_id=user_id,
-        product_id=product["id"],
-        product_title=product["title"],
-        price=price - amount,
-        status="waiting",
-        created_at=now(),
-        payload=product,
-    )
+    fields = {
+        "purchase_id": purchase_id or uuid4().hex,
+        "user_id": user_id,
+        "product_id": product["id"],
+        "product_title": product["title"],
+        "price": price - amount,
+        "status": "waiting",
+        "created_at": now(),
+        "payload": product,
+    }
     pending = Pending(**fields)
     session.add_all([pending, PurchaseHistory(**fields)])
     await session.flush()

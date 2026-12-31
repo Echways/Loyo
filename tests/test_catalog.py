@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 
@@ -8,7 +9,7 @@ from app.services.catalog import Catalog
 
 async def test_catalog_reload(tmp_path):
     path = tmp_path / "catalog.json"
-    raw = Path("data/catalog.json").read_bytes()
+    raw = await asyncio.to_thread(Path("data/catalog.json").read_bytes)
     path.write_bytes(raw)
     catalog = Catalog(path)
     await catalog.reload()

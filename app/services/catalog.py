@@ -8,7 +8,7 @@ def read_catalog(path: Path) -> dict[str, dict]:
 
     def visit(node, parent=None):
         if not isinstance(node, dict):
-            raise ValueError("Invalid catalog node")
+            raise TypeError("Invalid catalog node")
         key = node.get("id")
         if (
             not isinstance(key, str)
