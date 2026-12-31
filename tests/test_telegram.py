@@ -42,10 +42,12 @@ async def chat(request):
         mock = AsyncMock()
         bot.session.make_request = mock
 
-        async def send(value, *, uid=customer, callback=False, group=False):
+        async def send(
+            value, *, uid=customer, callback=False, group=False, message_id=7
+        ):
             user = User(id=uid, first_name="Demo", is_bot=False)
             message = Message(
-                message_id=7,
+                message_id=message_id,
                 date=datetime.now(UTC),
                 chat=Chat(
                     id=uid if not group else -10, type="group" if group else "private"
@@ -90,6 +92,14 @@ async def product(send):
     return view
 
 
+async def submit(send, view, column=0):
+    review, _ = await send(button(view, 0, column), callback=True)
+    assert "Проверьте заявку" in review.rich_message.html
+    ack, *result = await send(button(review), callback=True)
+    assert isinstance(ack, AnswerCallbackQuery)
+    return result
+
+
 async def test_checkout(chat):
     send, uid, admin = chat
     await send("/start")
@@ -101,7 +111,15 @@ async def test_checkout(chat):
     for invalid in ("-1", "abc", "101", "9" * 100):
         (reply,) = await send(invalid)
         assert "Проверьте сумму" in reply.rich_message.html
-    request, summary = await send("75")
+    (review,) = await send("75")
+    assert "79 925 ₽" in review.rich_message.html
+    _, request, summary = await send(button(review), callback=True)
+    (stale,) = await send(button(review), callback=True)
+    assert "устарела" in stale.text
+    assert (
+        summary.reply_markup.inline_keyboard[0][0].copy_text.text
+        == CatalogCB.unpack(button(request)).purchase_id
+    )
     assert request.chat_id == admin
     assert "Заявка создана" in summary.rich_message.html
     receipt, _, edited = await send(button(request), uid=admin, callback=True)
@@ -116,6 +134,8 @@ async def test_checkout(chat):
 
 async def test_access_and_cancel(chat):
     send, _uid, admin = chat
+    await send("/start")
+    await send(f"/add_bonus_points {_uid} 100", uid=admin)
     assert await send("/profile", group=True) == []
     for name in (
         "commands",
@@ -137,7 +157,7 @@ async def test_access_and_cancel(chat):
     assert health.rich_message.html.count("работает") == 2
     view = await product(send)
     prompt, _ = await send(button(view, 1), callback=True)
-    cancelled, _ = await send(button(prompt), callback=True)
+    cancelled, _ = await send(button(prompt, 1), callback=True)
     assert "отменена" in cancelled.rich_message.html
     (stale,) = await send(button(view), callback=True)
     assert "устарела" in stale.text
@@ -148,7 +168,7 @@ async def test_access_and_cancel(chat):
 async def test_no_redemption(chat):
     send, _uid, admin = chat
     view = await product(send)
-    order, _summary, _ = await send(button(view), callback=True)
+    order, _summary = await submit(send, view)
     ref = CatalogCB.unpack(button(order)).purchase_id
     (recovered,) = await send("/pending " + ref, uid=admin)
     assert button(recovered) == button(order)
@@ -166,7 +186,9 @@ async def test_replayed_admin_message_credits_once(chat):
 
 
 async def test_old_choice_cannot_submit_after_custom_prompt(chat):
-    send, _, _ = chat
+    send, uid, admin = chat
+    await send("/start")
+    await send(f"/add_bonus_points {uid} 20", uid=admin)
     view = await product(send)
     await send(button(view, 1), callback=True)
     response = await send(button(view), callback=True)
@@ -176,7 +198,7 @@ async def test_old_choice_cannot_submit_after_custom_prompt(chat):
 async def test_recover_customer_request(chat):
     send, _, _ = chat
     view = await product(send)
-    order, _, _ = await send(button(view), callback=True)
+    order, _ = await submit(send, view)
     ref = CatalogCB.unpack(button(order)).purchase_id
     (recovery,) = await send("/orders")
     assert ref in recovery.rich_message.html
@@ -194,7 +216,7 @@ async def test_empty_admin_list_disables_all_privileges(chat):
     )
     assert "Доступ запрещён" in refused.text
     view = await product(send)
-    result, _ = await send(button(view), callback=True)
+    (result,) = await submit(send, view)
     assert "приостановлен" in result.rich_message.html
     (orders,) = await send("/orders")
     assert "Нет заявок" in orders.rich_message.html
@@ -207,12 +229,54 @@ async def test_maximum_and_empty_history(chat):
     assert "Здесь появятся" in empty.rich_message.html
     await send(f"/add_bonus_points {uid} 500", uid=admin)
     view = await product(send)
-    order, _, _ = await send(button(view, 0, 1), callback=True)
+    order, _ = await submit(send, view, 1)
     receipt, _, _ = await send(button(order), callback=True, uid=admin)
     assert "Списано · 500" in receipt.rich_message.html
     (profile,) = await send("/profile")
     assert "Бонусы · <b>0</b>" in profile.rich_message.html
     rank, _ = await send(button(profile), callback=True)
     assert "Золото" in rank.rich_message.html
+    (orders,) = await send("/orders")
+    assert "Нет заявок" in orders.rich_message.html
+
+
+async def test_edit_before_submission(chat):
+    send, uid, admin = chat
+    (home,) = await send("/start")
+    for row in home.reply_markup.keyboard:
+        for key in row:
+            (section,) = await send(key.text)
+            assert "Меню" not in section.rich_message.html
+    view = await product(send)
+    assert len(view.reply_markup.inline_keyboard) == 2
+    category, _ = await send(button(view, 1), callback=True)
+    assert "Телефоны" in category.rich_message.html
+    await send(f"/add_bonus_points {uid} 80000", uid=admin)
+    view = await product(send)
+    review, _ = await send(button(view, 0, 1), callback=True)
+    assert "<b>0 ₽</b>" in review.rich_message.html
+    changed, _ = await send(button(review, 1), callback=True)
+    (expired,) = await send(button(review), callback=True)
+    assert "устарела" in expired.text
+    await send(button(changed, 1), callback=True)
+    (new,) = await send("0")
+    assert "80 000 ₽" in new.rich_message.html
+    (orders,) = await send("🧾 Мои заявки")
+    assert "Нет заявок" in orders.rich_message.html
+    (expired,) = await send(button(new), callback=True)
+    assert "устарела" in expired.text
+
+
+async def test_balance_changes_before_submission(chat):
+    send, uid, admin = chat
+    await send("/start")
+    await send(f"/add_bonus_points {uid} 100", uid=admin)
+    view = await product(send)
+    review, _ = await send(button(view, 0, 1), callback=True)
+    # A separate cashier message must have a distinct message ID.
+    await send(f"/add_bonus_points {uid} -50", uid=admin, message_id=8)
+    _, failed = await send(button(review), callback=True)
+    assert "Доступно бонусов: 50" in failed.rich_message.html
+    assert failed.reply_markup is None
     (orders,) = await send("/orders")
     assert "Нет заявок" in orders.rich_message.html

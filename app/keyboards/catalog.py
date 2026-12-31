@@ -1,4 +1,5 @@
 from aiogram.filters.callback_data import CallbackData
+from aiogram.types import CopyTextButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from app.views import money
@@ -38,17 +39,41 @@ def catalog_markup(node):
     return kb.adjust(1).as_markup()
 
 
-def redeem_markup(token, custom=False):
+def redeem_markup(token, limit):
     kb = InlineKeyboardBuilder()
-    if not custom:
-        for label, choice in (
-            ("Без списания", "none"),
-            ("Списать максимум", "all"),
-            ("Своя сумма", "custom"),
-        ):
-            kb.button(text=label, callback_data=RedeemCB(choice=choice, token=token))
+    kb.button(
+        text="Без списания" if limit else "Проверить сумму",
+        callback_data=RedeemCB(choice="none", token=token),
+    )
+    if limit:
+        kb.button(
+            text=f"Списать {limit}", callback_data=RedeemCB(choice="all", token=token)
+        )
+        kb.button(
+            text="Своя сумма", callback_data=RedeemCB(choice="custom", token=token)
+        )
+    kb.button(text="‹ К товарам", callback_data=RedeemCB(choice="back", token=token))
+    return kb.adjust(2 if limit else 1).as_markup()
+
+
+def checkout_markup(token, *, review=False, can_redeem=True):
+    kb = InlineKeyboardBuilder()
+    if review:
+        kb.button(
+            text="Создать заявку", callback_data=RedeemCB(choice="submit", token=token)
+        )
+    kb.button(
+        text="‹ Изменить списание" if can_redeem else "‹ К товару",
+        callback_data=RedeemCB(choice="change", token=token),
+    )
     kb.button(text="Отмена", callback_data=RedeemCB(choice="cancel", token=token))
-    return kb.adjust(2).as_markup()
+    return kb.adjust(1).as_markup()
+
+
+def number_markup(number):
+    kb = InlineKeyboardBuilder()
+    kb.button(text="Скопировать номер", copy_text=CopyTextButton(text=number))
+    return kb.as_markup()
 
 
 def confirm_markup(purchase_id):

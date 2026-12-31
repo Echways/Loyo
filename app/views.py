@@ -29,8 +29,22 @@ def product_view(item, balance):
         item["title"],
         escape(item.get("description", "")),
         f"Цена · <b>{money(item['price'])}</b>",
-        f"Можно списать · <b>{min(balance, item['price'])}</b>",
-        "1 бонус = 1 ₽. При списании кешбэк не начисляется.",
+        f"Доступно бонусов · <b>{balance}</b>" if balance else "Бонусов пока нет.",
+        "1 бонус = 1 ₽. При списании кешбэк не начисляется."
+        if balance
+        else "Оплата на кассе.",
+    )
+
+
+def checkout_view(item, amount):
+    return card(
+        "Проверьте заявку",
+        f"{escape(item['title'])} · {money(item['price'])}",
+        f"Бонусы к списанию · {amount}",
+        f"К оплате на кассе · <b>{money(item['price'] - amount)}</b>",
+        "При списании кешбэк не начисляется."
+        if amount
+        else "Кешбэк по рангу на момент оплаты.",
     )
 
 
