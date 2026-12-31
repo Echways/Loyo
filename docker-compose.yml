@@ -25,7 +25,7 @@ services:
         condition: service_healthy
 
   db:
-    image: postgres:${POSTGRES_MAJOR:-15}-alpine
+    image: postgres:${LOYO_POSTGRES_MAJOR:-15}-alpine
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: bot_db
