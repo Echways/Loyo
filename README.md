@@ -8,7 +8,7 @@
 
 | Выбор | Проверка | Касса |
 | --- | --- | --- |
-| ![Товар и списание](docs/images/product.png) | ![Проверка суммы](docs/review.png) | ![Оплата](docs/approval.png) |
+| ![Товар и списание](docs/images/product.png) | ![Проверка суммы](docs/images/review.png) | ![Оплата](docs/images/approval.png) |
 
 Предпросмотр на демоданных. Оформление зависит от клиента Telegram.
 
