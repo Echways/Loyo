@@ -1,43 +1,36 @@
-# app/models/purchase.py
-from __future__ import annotations
 from datetime import datetime
+
+from sqlalchemy import JSON, BigInteger, Index, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
 from .base import Base
-from sqlalchemy import Column, String, BigInteger, Integer, Text, DateTime, JSON
 
 
-class Pending(Base):
+class PurchaseFields:
+    purchase_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    product_id: Mapped[str | None] = mapped_column(String(128))
+    product_title: Mapped[str | None] = mapped_column(Text)
+    price: Mapped[int | None]
+    status: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[datetime | None]
+    confirmed_by: Mapped[int | None] = mapped_column(BigInteger)
+    awarded_points: Mapped[int | None]
+    confirmed_at: Mapped[datetime | None]
+
+
+class Pending(PurchaseFields, Base):
     __tablename__ = "pending"
-
-    purchase_id = Column(String(64), primary_key=True, index=True)
-    user_id = Column(BigInteger, nullable=False, index=True)
-    product_id = Column(String(128), nullable=True)
-    product_title = Column(Text, nullable=True)
-    price = Column(Integer, nullable=True)
-    status = Column(String(32), nullable=True)
-    created_at = Column(DateTime, default=datetime.utcnow)
-    confirmed_by = Column(BigInteger, nullable=True)
-    awarded_points = Column(Integer, nullable=True)
-    confirmed_at = Column(DateTime, nullable=True)
-    payload = Column(JSON, nullable=True)
-
-    def __repr__(self) -> str:
-        return f"<Pending {self.purchase_id} user={self.user_id} product={self.product_id} status={self.status}>"
+    user_id: Mapped[int] = mapped_column(BigInteger, index=True)
+    payload: Mapped[dict | None] = mapped_column(JSON)
 
 
-class PurchaseHistory(Base):
+class PurchaseHistory(PurchaseFields, Base):
     __tablename__ = "purchase_history"
-
-    purchase_id = Column(String(64), primary_key=True, index=True)
-    user_id = Column(BigInteger, nullable=True, index=True)
-    product_id = Column(String(128), nullable=True)
-    product_title = Column(Text, nullable=True)
-    price = Column(Integer, nullable=True)
-    status = Column(String(32), nullable=True)
-    payload = Column(JSON, nullable=True)
-    created_at = Column(DateTime, nullable=True)
-    confirmed_at = Column(DateTime, nullable=True)
-    confirmed_by = Column(BigInteger, nullable=True)
-    awarded_points = Column(Integer, nullable=True)
-
-    def __repr__(self) -> str:
-        return f"Товар: {self.product_title} Цена: {self.price} Начислено очков: {self.awarded_points} Статус: {self.status}"
+    __table_args__ = (
+        Index("ix_purchase_history_purchase_id", "purchase_id"),
+        Index("ix_purchase_history_product_id", "product_id"),
+        Index("ix_purchase_history_payload", "payload", postgresql_using="gin"),
+    )
+    user_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    payload: Mapped[dict | None] = mapped_column(JSONB)

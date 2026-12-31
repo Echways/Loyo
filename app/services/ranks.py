@@ -1,80 +1,57 @@
-from dataclasses import dataclass, asdict
-from typing import List, Optional
 import asyncio
 import json
 from pathlib import Path
 
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
-@dataclass(frozen=True)
-class RankItem:
-    min_points: int
-    max_points: int
-    name: str
-    cashback_percent: int
+
+class RankItem(BaseModel):
+    model_config = ConfigDict(frozen=True, str_strip_whitespace=True)
+
+    min_points: int = Field(ge=0, validation_alias=AliasChoices("min_points", "min"))
+    max_points: int = Field(ge=0, validation_alias=AliasChoices("max_points", "max"))
+    name: str = Field(
+        min_length=1, max_length=64, validation_alias=AliasChoices("name", "title")
+    )
+    cashback_percent: int = Field(
+        ge=0, le=100, validation_alias=AliasChoices("cashback_percent", "cashback")
+    )
 
 
 class RanksStore:
-    def __init__(self, redis=None):
-        self._ranks: List[RankItem] = []
-        self._lock = asyncio.Lock()
-        self._redis = redis
+    def __init__(self):
+        self._ranks: list[RankItem] = []
 
     async def load_from_file(self, path: Path):
-        if not path.exists():
-            raise FileNotFoundError(f"Ranks file not found: {path}")
-        text = await asyncio.to_thread(path.read_text, "utf-8")
-        data = json.loads(text)
-        ranks: List[RankItem] = []
-        for ent in data:
-            min_p = int(ent.get("min_points") or ent.get("min") or 0)
-            max_p = int(ent.get("max_points") or ent.get("max") or 0)
-            name = str(ent.get("name") or ent.get("title") or "Unnamed")
-            cashback_p = int(ent.get("cashback_percent") or ent.get("cashback") or 0)
-            ranks.append(
-                RankItem(
-                    min_points=min_p,
-                    max_points=max_p,
-                    name=name,
-                    cashback_percent=cashback_p,
-                )
-            )
-        ranks.sort(key=lambda r: r.min_points)
-        async with self._lock:
-            self._ranks = ranks
-        if self._redis is not None:
-            try:
-                metadata = json.dumps([asdict(r) for r in ranks], ensure_ascii=False)
-                await self._redis.set("ranks:data", metadata)
-            except Exception:
-                pass
+        data = json.loads(await asyncio.to_thread(path.read_text, "utf-8"))
+        if not isinstance(data, list) or not data:
+            raise ValueError("Expected a non-empty list of ranks")
+        ranks = [RankItem.model_validate(entry) for entry in data]
+        ranks.sort(key=lambda rank: rank.min_points)
+        if ranks[0].min_points != 0:
+            raise ValueError("Rank ranges must start at 0")
 
-    async def get_rank_by_points(self, points: int) -> Optional[RankItem]:
-        async with self._lock:
-            for r in reversed(self._ranks):
-                if points >= r.min_points:
-                    return r
-        return None
+        for index, rank in enumerate(ranks):
+            is_last = index == len(ranks) - 1
+            if is_last:
+                if 0 < rank.max_points < rank.min_points:
+                    raise ValueError("Invalid last rank range")
+            else:
+                if rank.max_points < rank.min_points:
+                    raise ValueError(
+                        "Rank max_points must be greater than or equal to min_points"
+                    )
+                next_rank = ranks[index + 1]
+                if rank.max_points == 0 or next_rank.min_points != rank.max_points + 1:
+                    raise ValueError(
+                        "Rank ranges must be contiguous and non-overlapping"
+                    )
+        self._ranks = ranks
 
-    async def get_rank_points_range_by_points(self, points: int) -> Optional[int | int]:
-        res = [-1, -1]
-        async with self._lock:
-            for r in reversed(self._ranks):
-                if points >= r.min_points:
-                    res[0] = r.min_points
-                    res[1] = r.max_points
-                    return res
-        return None
+    async def get_rank_by_points(self, points: int) -> RankItem | None:
+        return next(
+            (rank for rank in reversed(self._ranks) if points >= rank.min_points), None
+        )
 
-    async def get_cashback_percent_by_points(self, points: int) -> Optional[int]:
-        async with self._lock:
-            for r in reversed(self._ranks):
-                if points >= r.min_points:
-                    return r.cashback_percent
-        return None
-
-    async def all_ranks(self) -> List[RankItem]:
-        async with self._lock:
-            return list(self._ranks)
-
-    async def reload(self, path: Path):
-        await self.load_from_file(path)
+    async def all_ranks(self):
+        return list(self._ranks)
