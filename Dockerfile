@@ -1,28 +1,16 @@
-FROM python:3.11-slim
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    POETRY_VENV=false \
-    POETRY_NO_INTERACTION=1
-
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential gcc libpq-dev curl ca-certificates netcat-openbsd postgresql-client \
-    && rm -rf /var/lib/apt/lists/*
-
+FROM python:3.13-slim AS build
+COPY --from=ghcr.io/astral-sh/uv:0.13.5 /uv /usr/local/bin/uv
 WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-install-project
 
-COPY pyproject.toml README.md /app/
-
-RUN pip install --no-cache-dir "poetry>=1.5.0" \
-    && poetry config virtualenvs.create false \
-    && poetry install --only main --no-root --no-interaction --no-ansi
-
-COPY . /app
-
-RUN useradd --create-home --shell /bin/bash botuser \
-    && chown -R botuser:botuser /app
-
-USER botuser
+FROM python:3.13-slim
 WORKDIR /app
-
+ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY --from=build /app/.venv .venv
+COPY alembic.ini app_run.py ./
+COPY alembic alembic
+COPY app app
+COPY data data
+USER 10001:10001
 CMD ["python", "app_run.py"]
