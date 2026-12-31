@@ -20,20 +20,31 @@ def user_router(sessions, catalog, ranks):
         async with sessions.begin() as session:
             return await account(session, tg.id, register=True, username=tg.username)
 
-    @router.message(Command("start", "cancel"))
+    @router.message(Command("cancel"))
+    async def cancel(message: Message, state: FSMContext):
+        await state.clear()
+        await message.answer_rich(
+            card("Меню", "Созданные заявки остаются в «Моих заявках»."),
+            reply_markup=index_reply_kb,
+        )
+
+    @router.message(Command("start", "help"))
+    @router.message(F.text == "❔ Помощь")
     async def start(message: Message, state: FSMContext):
         await state.clear()
         await load(message.from_user)
         await message.answer_rich(
             card(
                 "Loyo",
-                "Выберите товар и покажите номер заявки на кассе.",
-                "В профиле доступны бонусы, ранг и история покупок. Заявки в ожидании · /orders",
+                "Выберите товар. Проверьте сумму. Покажите номер на кассе.",
+                "Номер — в «Моих заявках». Бонусы — в профиле.",
+                "Отменить выбор · /cancel",
             ),
             reply_markup=index_reply_kb,
         )
 
     @router.message(Command("orders"))
+    @router.message(F.text == "🧾 Мои заявки")
     async def orders(message: Message, state: FSMContext):
         await state.clear()
         async with sessions() as session:
@@ -43,7 +54,13 @@ def user_router(sessions, catalog, ranks):
             for row in rows
         ]
         await message.answer_rich(
-            card("Заявки в ожидании", *(items or ["Нет заявок в ожидании."]))
+            card(
+                "Заявки в ожидании",
+                "Покажите номер на кассе."
+                if items
+                else "Нет заявок. История — в профиле.",
+                *items,
+            )
         )
 
     @router.message(Command("profile"))
@@ -55,7 +72,7 @@ def user_router(sessions, catalog, ranks):
         await message.answer_rich(profile(user, rank), reply_markup=profile_markup())
 
     @router.message(Command("catalog"))
-    @router.message(F.text == "👀 Список товаров")
+    @router.message(F.text.in_({"👀 Список товаров", "🛍 Каталог"}))
     async def show_catalog(message: Message, state: FSMContext):
         await state.clear()
         root = catalog.root
@@ -103,9 +120,9 @@ def user_router(sessions, catalog, ranks):
         elif action == "help":
             view = card(
                 "Как работают бонусы",
-                "1 бонус = 1 ₽. Выберите сумму списания до оплаты.",
-                "Кешбэк начисляется после подтверждения покупки без списания бонусов.",
-                "За каждые 100 ₽ оплаты вы получаете 1 очко ранга. Минимум за покупку — 1 очко.",
+                "1 бонус = 1 ₽.",
+                "Кешбэк — за покупки без списания.",
+                "100 ₽ оплаты = 1 очко ранга. Минимум — 1 за покупку.",
             )
         else:
             await query.answer("Откройте профиль заново.")
