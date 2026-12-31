@@ -318,6 +318,9 @@ async def test_receipt_paths(chat, monkeypatch, sessions):
         else:
             assert path.endswith("/json")
             data = {
+                "inn": "000000000000" if "/wronginn/" in path else "123456789012",
+                "receiptId": "other" if "/wrongid/" in path else path.split("/")[-2],
+                "cancellationInfo": {"cancelled": True} if "/void/" in path else None,
                 "totalAmount": 1 if "/bad/" in path else 80000,
                 "services": [{"name": "iPhone 17", "quantity": 1}],
             }
@@ -348,11 +351,11 @@ async def test_receipt_paths(chat, monkeypatch, sessions):
     assert float(issued[0]["totalAmount"]) == 80000
     assert issued[0]["paymentType"] == "CASH"
     ref, edited = await paid()
-    for number in ("bad", cash, "../other"):
+    for number in ("bad", "wronginn", "wrongid", "void", cash, "../other"):
         (failed,) = await send(f"/receipt {ref} {number}", uid=admin)
-        assert "отправлен</h2>" not in failed.rich_message.html.replace(
-            "не отправлен", ""
-        )
+        assert (
+            "Проверьте привязку" if number == cash else "Чек не отправлен"
+        ) in failed.rich_message.html
     link, _ = await send(f"/receipt {ref} online{uid}", uid=admin)
     assert link.chat_id == uid
     await send("tax:issue:" + ref, uid=admin, callback=True)

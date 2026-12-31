@@ -17,10 +17,11 @@ def check_id(value):
         raise ReceiptError("Проверьте ID чека.")
 
 
-def validate_existing(info, order, inn):
+def validate_existing(info, order, inn, number):
     items = info.get("services") or []
     if (
-        str(info.get("inn", inn)) != inn
+        str(info.get("inn")) != inn
+        or info.get("receiptId") != number
         or info.get("cancelled")
         or info.get("cancellationInfo")
         or info.get("cancelledAt")
@@ -107,7 +108,7 @@ class Receipts:
                 check_id(number)
             else:
                 number = existing
-                validate_existing(await api.json(number), order, self.inn)
+                validate_existing(await api.json(number), order, self.inn, number)
             async with self.sessions.begin() as s:
                 row = await s.get(TaxReceipt, ref, with_for_update=True)
                 if row is None:
