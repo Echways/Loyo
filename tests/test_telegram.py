@@ -1,8 +1,10 @@
+import json
 import os
 from datetime import UTC, datetime
 from secrets import randbelow
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendRichMessage
 from aiogram.types import CallbackQuery, Chat, Message, Update, User
@@ -31,7 +33,11 @@ async def chat(request):
         pytest.skip("Set TEST_DATABASE_URL and TEST_REDIS_URL")
     customer = randbelow(10**12) + 1000
     admin = customer + 1
+    enabled = getattr(request, "param", None) == "tax"
     settings = Settings(
+        NALOGO_INN="123456789012" if enabled else "",
+        NALOGO_PASSWORD="demo" if enabled else "",
+        NALOGO_CASH_PRODUCTS="p_iphone_17" if enabled else "",
         _env_file=None,
         BOT_TOKEN="999000:test",
         DB_DSN=os.environ["TEST_DATABASE_URL"],
@@ -280,3 +286,106 @@ async def test_balance_changes_before_submission(chat):
     assert failed.reply_markup is None
     (orders,) = await send("/orders")
     assert "Нет заявок" in orders.rich_message.html
+
+
+@pytest.mark.parametrize("chat", ["tax"], indirect=True)
+async def test_receipt_paths(chat, monkeypatch, sessions):
+    import asyncio
+    from datetime import timedelta
+
+    from sqlalchemy.exc import IntegrityError
+
+    from app.models.purchase import TaxReceipt
+    from app.services.purchases import now
+    from app.services.receipts import ReceiptError, Receipts
+
+    send, uid, admin = chat
+    cash = f"cash{uid}"
+    issued = []
+    ref = ""
+
+    async def transport(self, request, **kwargs):
+        path = request.url.path
+        if path.endswith("/auth/lkfl"):
+            data = {"token": "test", "profile": {"inn": "123456789012"}}
+        elif path.endswith("/income"):
+            async with sessions() as session:
+                assert await session.get(TaxReceipt, ref)
+            issued.append(json.loads(request.content))
+            if len(issued) > 1:
+                raise httpx.ReadTimeout("Lost response", request=request)
+            data = {"approvedReceiptUuid": cash}
+        else:
+            assert path.endswith("/json")
+            data = {
+                "totalAmount": 1 if "/bad/" in path else 80000,
+                "services": [{"name": "iPhone 17", "quantity": 1}],
+            }
+        return httpx.Response(200, json=data, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", transport)
+
+    async def paid():
+        order, _ = await submit(send, await product(send))
+        number = CatalogCB.unpack(button(order)).purchase_id
+        (blocked,) = await send("tax:issue:" + number, uid=admin, callback=True)
+        assert "подтверждённая" in blocked.text
+        _, _, edited = await send(button(order), uid=admin, callback=True)
+        return number, edited
+
+    ref, edited = await paid()
+    (denied,) = await send(button(edited, 1), callback=True)
+    assert "Доступ запрещён" in denied.text
+    _, preview = await send(button(edited, 1), uid=admin, callback=True)
+    assert not issued
+    _, link, done = await send(button(preview), uid=admin, callback=True)
+    assert link.chat_id == uid and link.reply_markup.inline_keyboard[0][0].url.endswith(
+        f"/{cash}/print"
+    )
+    assert "отправлен" in done.rich_message.html
+    await send(button(preview), uid=admin, callback=True)
+    assert len(issued) == 1
+    assert float(issued[0]["totalAmount"]) == 80000
+    assert issued[0]["paymentType"] == "CASH"
+    ref, edited = await paid()
+    for number in ("bad", cash, "../other"):
+        (failed,) = await send(f"/receipt {ref} {number}", uid=admin)
+        assert "отправлен</h2>" not in failed.rich_message.html.replace(
+            "не отправлен", ""
+        )
+    link, _ = await send(f"/receipt {ref} online{uid}", uid=admin)
+    assert link.chat_id == uid
+    await send("tax:issue:" + ref, uid=admin, callback=True)
+    assert len(issued) == 1
+    ref, edited = await paid()
+    for _ in range(2):
+        await send("tax:issue:" + ref, uid=admin, callback=True)
+    assert len(issued) == 2
+    async with sessions.begin() as session:
+        row = await session.get(TaxReceipt, ref)
+        assert not row.receipt_id
+        row.requested_at = now() - timedelta(minutes=3)
+    for command in (f"/receipt {ref} restored{uid}", f"/receipt {ref}"):
+        link, _ = await send(command, uid=admin)
+        assert link.chat_id == uid
+    assert len(issued) == 2
+
+    ref, edited = await paid()
+    issued.clear()
+    cash = f"race{uid}"
+    cfg = Settings(
+        _env_file=None,
+        BOT_TOKEN="demo",
+        DB_DSN="demo",
+        NALOGO_INN="123456789012",
+        NALOGO_PASSWORD="demo",
+        NALOGO_CASH_PRODUCTS="p_iphone_17",
+    )
+    service = Receipts(sessions, cfg)
+    outcomes = await asyncio.gather(
+        *(service.process(ref, actor, issue=True) for actor in (admin, admin + 1)),
+        return_exceptions=True,
+    )
+    assert len(issued) == 1
+    assert sum(isinstance(x, (IntegrityError, ReceiptError)) for x in outcomes) == 1
+    assert sum(isinstance(x, tuple) for x in outcomes) == 1

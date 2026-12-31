@@ -34,3 +34,12 @@ class PurchaseHistory(PurchaseFields, Base):
     )
     user_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
     payload: Mapped[dict | None] = mapped_column(JSONB)
+
+
+class TaxReceipt(Base):
+    __tablename__ = "tax_receipts"
+    purchase_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    inn: Mapped[str] = mapped_column(String(12))
+    receipt_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    admin_id: Mapped[int] = mapped_column(BigInteger)
+    requested_at: Mapped[datetime]

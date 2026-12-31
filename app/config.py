@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     RANKS_FILE: Path = Path("data/ranks.json")
     CATALOG_FILE: Path = Path("data/catalog.json")
     ADMINS: str = ""
+    NALOGO_INN: SecretStr = SecretStr("")
+    NALOGO_PASSWORD: SecretStr = SecretStr("")
+    NALOGO_CASH_PRODUCTS: str = ""
 
     def admin_ids(self) -> tuple[int, ...]:
         parts = self.ADMINS.replace(",", " ").split()

@@ -13,4 +13,7 @@ async def main():
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    # Receipt URLs contain personal identifiers.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("nalogo").setLevel(logging.ERROR)
     asyncio.run(main())

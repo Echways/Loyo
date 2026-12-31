@@ -9,6 +9,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import select, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.handlers.receipts import receipt_actions
 from app.keyboards.catalog import CatalogCB, confirm_markup
 from app.models.purchase import Pending
 from app.models.user import User
@@ -49,7 +50,7 @@ async def broadcast(message, sessions, body):
     )
 
 
-def admin_router(sessions, admins, catalog, ranks, ranks_file, redis):
+def admin_router(sessions, admins, catalog, ranks, ranks_file, redis, receipts):
     router = Router()
     job = None
 
@@ -85,6 +86,7 @@ def admin_router(sessions, admins, catalog, ranks, ranks_file, redis):
                 "Управление",
                 "/health · состояние сервисов",
                 "/pending номер · найти заявку",
+                "/receipt номер ID · отправить чек" if receipts.enabled else "",
                 "/reload_ranks · обновить ранги",
                 "/reload_catalog · обновить каталог",
                 "/add_bonus_points ID сумма · бонусы",
@@ -183,6 +185,8 @@ def admin_router(sessions, admins, catalog, ranks, ranks_file, redis):
         except TelegramAPIError:
             status = "Оплата подтверждена. Не удалось уведомить покупателя."
         await query.answer(status)
-        await query.message.edit_text(rich_message=view)
+        await query.message.edit_text(
+            rich_message=view, reply_markup=receipt_actions(order, receipts)
+        )
 
     return router
