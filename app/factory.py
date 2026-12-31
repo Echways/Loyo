@@ -10,6 +10,7 @@ from .handlers import router
 from .services.catalog import Catalog
 from .services.db import make_engine_and_session
 from .services.ranks import RanksStore
+from .services.receipts import Receipts
 
 
 @asynccontextmanager
@@ -38,6 +39,14 @@ async def create_app(settings: Settings):
         await storage.redis.ping()
         dp = Dispatcher(storage=storage, events_isolation=storage.create_isolation())
         dp.include_router(
-            router(sessions, admins, catalog, ranks, settings.RANKS_FILE, storage.redis)
+            router(
+                sessions,
+                admins,
+                catalog,
+                ranks,
+                settings.RANKS_FILE,
+                storage.redis,
+                Receipts(sessions, settings),
+            )
         )
         yield bot, dp

@@ -7,10 +7,11 @@ from app.views import card
 
 from .admin import admin_router
 from .catalog import catalog_router
+from .receipts import receipt_router
 from .user import user_router
 
 
-def router(sessions, admins, catalog, ranks, ranks_file, redis):
+def router(sessions, admins, catalog, ranks, ranks_file, redis, receipts):
     root = Router()
     root.message.filter(F.chat.type == "private", F.from_user.id == F.chat.id)
     root.callback_query.filter(
@@ -37,7 +38,8 @@ def router(sessions, admins, catalog, ranks, ranks_file, redis):
             )
 
     root.include_routers(
-        admin_router(sessions, admins, catalog, ranks, ranks_file, redis),
+        admin_router(sessions, admins, catalog, ranks, ranks_file, redis, receipts),
+        receipt_router(admins, receipts),
         user_router(sessions, catalog, ranks),
         catalog_router(sessions, admins, catalog),
     )
