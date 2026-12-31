@@ -1,88 +1,60 @@
-from typing import Dict
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.filters.callback_data import CallbackData
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+from app.views import money
 
 
 class CatalogCB(CallbackData, prefix="catalog"):
     action: str
-    node_id: str
+    node_id: str = ""
     purchase_id: str = ""
 
 
 class RedeemCB(CallbackData, prefix="redeem"):
     choice: str
-    product_id: str
+    token: str
 
 
-async def product_button_text(prod: Dict) -> str:
-    price_text = f" — {prod.get('price')}₽" if prod.get("price") else ""
-    return f"🛍 {prod.get('title')}{price_text}"
-
-
-async def build_catalog_markup(
-    node: Dict, include_back: bool = False
-) -> InlineKeyboardMarkup:
-    keyboard = []
-    for it in node.get("items", []):
-        if it.get("type") == "category":
-            cb = CatalogCB(action="open", node_id=it["id"], purchase_id="")
-            keyboard.append(
-                [
-                    InlineKeyboardButton(
-                        text=f"📁 {it['title']}", callback_data=cb.pack()
-                    )
-                ]
-            )
-        elif it.get("type") == "product":
-            cb = CatalogCB(action="product", node_id=it["id"], purchase_id="")
-            keyboard.append(
-                [
-                    InlineKeyboardButton(
-                        text=await product_button_text(it), callback_data=cb.pack()
-                    )
-                ]
-            )
-    if include_back and node.get("parent_id"):
-        cb = CatalogCB(action="open", node_id=node["parent_id"], purchase_id="")
-        keyboard.append([InlineKeyboardButton(text="⬅️ Назад", callback_data=cb.pack())])
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
-
-
-def build_user_redeem_markup(product_id: str) -> InlineKeyboardMarkup:
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                text="❌ Не списывать",
-                callback_data=RedeemCB(choice="none", product_id=product_id).pack(),
+def catalog_markup(node):
+    kb = InlineKeyboardBuilder()
+    for item in node["items"]:
+        product = item["type"] == "product"
+        label = (
+            item["title"] + " · " + money(item["price"])
+            if product
+            else item["title"] + "  ›"
+        )
+        kb.button(
+            text=label,
+            callback_data=CatalogCB(
+                action="product" if product else "open", node_id=item["id"]
             ),
-            InlineKeyboardButton(
-                text="💳 Списать все",
-                callback_data=RedeemCB(choice="all", product_id=product_id).pack(),
-            ),
-        ],
-        [
-            InlineKeyboardButton(
-                text="✏️ Своя сумма",
-                callback_data=RedeemCB(choice="custom", product_id=product_id).pack(),
-            ),
-            InlineKeyboardButton(
-                text="🛑 Отмена",
-                callback_data=RedeemCB(choice="cancel", product_id=product_id).pack(),
-            ),
-        ],
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+        )
+    if node["parent_id"]:
+        kb.button(
+            text="‹ Назад",
+            callback_data=CatalogCB(action="open", node_id=node["parent_id"]),
+        )
+    return kb.adjust(1).as_markup()
 
 
-def build_admin_confirm_kb(purchase_id: str) -> InlineKeyboardMarkup:
-    cb = CatalogCB(action="admin_confirm", node_id="", purchase_id=purchase_id)
-    kb = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text="✅ Подтвердить оплату", callback_data=cb.pack()
-                )
-            ]
-        ]
+def redeem_markup(token, custom=False):
+    kb = InlineKeyboardBuilder()
+    if not custom:
+        for label, choice in (
+            ("Без списания", "none"),
+            ("Списать максимум", "all"),
+            ("Своя сумма", "custom"),
+        ):
+            kb.button(text=label, callback_data=RedeemCB(choice=choice, token=token))
+    kb.button(text="Отмена", callback_data=RedeemCB(choice="cancel", token=token))
+    return kb.adjust(2).as_markup()
+
+
+def confirm_markup(purchase_id):
+    kb = InlineKeyboardBuilder()
+    kb.button(
+        text="Подтвердить оплату",
+        callback_data=CatalogCB(action="admin_confirm", purchase_id=purchase_id),
     )
-    return kb
+    return kb.as_markup()

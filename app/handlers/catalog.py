@@ -1,205 +1,150 @@
-from aiogram import Router, types
-from aiogram.types import CallbackQuery
-from typing import Optional
+import logging
+from uuid import uuid4
 
-from app.services.catalog import CatalogService
+from aiogram import F, Router
+from aiogram.exceptions import TelegramAPIError
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, Message
+
 from app.keyboards.catalog import (
-    build_catalog_markup,
     CatalogCB,
     RedeemCB,
-    build_user_redeem_markup,
+    catalog_markup,
+    confirm_markup,
+    redeem_markup,
 )
-from app.services.catalog import check_balance_or_product, create_purchase_request
-from app.services.admin import make_admin_confirm_message, admin_confirm_purchase
-from app.services.redis import fill_custom_bonus, get_product_id
-from app.services.user import get_user_bonus
-from app.services.text import get_bonus_value_from_message
+from app.repos.user import account
+from app.services.purchases import create
+from app.views import card, product_view, receipt
 
 
-def get_catalog_router(
-    async_session_maker, admin_ids, ranks, redis: Optional[object] = None
-) -> Router:
-    service = CatalogService(admin_ids=admin_ids)
+def catalog_router(sessions, admins, catalog):
     router = Router()
 
-    @router.callback_query(CatalogCB.filter())
-    async def cb_handler(callback: CallbackQuery, callback_data=CatalogCB.filter()):
-        data = callback_data
-        action = data.action
-        node_id = data.node_id
-        purchase_id = data.purchase_id
-        user_id = callback.from_user.id
-
-        if action == "open":
-            node = await service.find_node(node_id)
-            if not node:
-                await callback.answer("Узел не найден", show_alert=True)
-                return
-            markup = await build_catalog_markup(node, include_back=True)
-            try:
-                await callback.message.edit_text(
-                    f"📂 <b>{node.get('title')}</b>\nВыберите:", reply_markup=markup
-                )
-            except Exception:
-                await callback.message.answer(
-                    f"📂 <b>{node.get('title')}</b>\nВыберите:", reply_markup=markup
-                )
-            await callback.answer()
+    @router.callback_query(CatalogCB.filter(F.action.in_({"open", "product"})))
+    async def browse(query: CallbackQuery, callback_data: CatalogCB, state: FSMContext):
+        item = catalog.nodes.get(callback_data.node_id)
+        if not item or (item["type"] == "category") != (callback_data.action == "open"):
+            await query.answer("Каталог изменился. Откройте /catalog.", show_alert=True)
             return
-
-        if action == "product":
-            product = await service.find_node(node_id)
-            if not product:
-                await callback.answer("Товар не найден", show_alert=True)
-                return
-
-            user_bonus = await get_user_bonus(async_session_maker, user_id)
-
-            markup = build_user_redeem_markup(node_id)
-            product_text = (
-                f"🛍 <b>{product.get('title')}</b>\n"
-                f"Цена: {product.get('price', '—')}₽\n"
-                f"Ваш доступный баланс бонусов: <b>{user_bonus}</b>.\n\n"
-                "Выберите, хотите ли вы списать бонусы при покупке:"
+        await state.clear()
+        if item["type"] == "category":
+            view = card(
+                item["title"],
+                "Выберите товар." if item["items"] else "Здесь пока нет товаров.",
             )
-            try:
-                await callback.message.edit_text(product_text, reply_markup=markup)
-            except Exception:
-                await callback.message.answer(product_text, reply_markup=markup)
-            await callback.answer()
-            return
+            markup = catalog_markup(item)
+        else:
+            async with sessions.begin() as s:
+                user = await account(s, query.from_user.id, register=True)
+            token = uuid4().hex
+            await state.set_data(
+                {"token": token, "item": item, "balance": user.bonus_points}
+            )
+            view = product_view(item, user.bonus_points)
+            markup = redeem_markup(token)
+        await query.message.edit_text(rich_message=view, reply_markup=markup)
+        await query.answer()
 
-        if action == "admin_confirm":
-            if admin_ids and callback.from_user.id not in admin_ids:
-                await callback.answer(
-                    "Только администратор может подтверждать оплату.", show_alert=True
+    async def submit(event, state, data, amount):
+        item = data["item"]
+        if item != catalog.nodes.get(item["id"]):
+            await state.clear()
+            return card("Товар изменился", "Проверьте цену в /catalog.")
+        if not admins:
+            await state.clear()
+            return card("Приём заявок приостановлен", "Обратитесь на кассу.")
+        try:
+            async with sessions.begin() as s:
+                order = await create(
+                    s, event.from_user.id, item, amount, purchase_id=data["token"]
                 )
-                return
-
-            await admin_confirm_purchase(
-                async_session_maker, purchase_id, callback, service, ranks
+        except ValueError as exc:
+            return card(
+                "Заявка не оформлена",
+                str(exc),
+                "Выберите сумму заново или откройте /catalog.",
             )
+        await state.clear()
+        delivered = False
+        for admin in admins:
+            try:
+                await event.bot.send_rich_message(
+                    chat_id=admin,
+                    rich_message=receipt(order, "Проверка оплаты"),
+                    reply_markup=confirm_markup(order.purchase_id),
+                )
+                delivered = True
+            except TelegramAPIError:
+                logging.getLogger(__name__).warning(
+                    "Could not deliver purchase request"
+                )
+        return card(
+            "Заявка создана",
+            f"Номер · <code>{order.purchase_id}</code>",
+            f"К оплате · <b>{order.price} ₽</b>",
+            "Покажите номер на кассе. Бонусы спишутся при подтверждении."
+            if delivered
+            else "Уведомление не доставлено. Попросите кассира проверить номер через /pending.",
+        )
 
     @router.callback_query(RedeemCB.filter())
-    async def redeem_choice_handler(
-        callback: CallbackQuery, callback_data=RedeemCB.filter()
-    ):
-        data = callback_data
-        choice = data.choice
-        product_id = data.product_id
-        user_id = callback.from_user.id
-
+    async def redeem(query: CallbackQuery, callback_data: RedeemCB, state: FSMContext):
+        data = await state.get_data()
+        if callback_data.token != data.get("token"):
+            await query.answer("Карточка устарела. Откройте /catalog.", show_alert=True)
+            return
+        choice = callback_data.choice
+        if data.get("custom") and choice != "cancel":
+            await query.answer("Введите сумму или отмените покупку.", show_alert=True)
+            return
+        item = data["item"]
+        limit = min(data["balance"], item["price"])
+        markup = None
         if choice == "cancel":
-            try:
-                await callback.message.edit_text(
-                    callback.message.text + "\n\n🛑 Покупка отменена."
-                )
-            except Exception:
-                pass
-            await callback.answer("Отменено")
-            return
-
-        product = await service.find_node(product_id)
-        if not product:
-            await callback.answer("Товар не найден", show_alert=True)
-            return
-
-        product_price = int(product.get("price") or 0)
-        redeemed_bonus = 0
-
-        if choice == "none":
-            redeemed_bonus = 0
-
-        elif choice == "all":
-            user_bonus = await get_user_bonus(async_session_maker, user_id)
-            redeemed_bonus = min(user_bonus, product_price)
-
+            await state.clear()
+            view = card("Покупка отменена", "Вернуться к товарам · /catalog")
         elif choice == "custom":
-            if redis is not None:
-                await fill_custom_bonus(redis, user_id, product_id)
-            try:
-                await callback.message.reply(
-                    f"✏️ Введите число бонусов, которые вы хотите списать для товара <b>{product.get('title')}</b>.\n"
-                    f"Цена товара: {product_price}₽. Чтобы списать, у вас должно быть не менее нужного количества бонусов.\n"
-                    "Отправьте целое число >= 0. Чтобы отменить — нажмите кнопку Отмена."
-                )
-            except Exception:
-                pass
-            await callback.answer("Введите сумму бонусов в сообщении")
+            await state.update_data(custom=True)
+            view = card(
+                item["title"],
+                f"Отправьте целое число от 0 до <b>{limit}</b>.",
+                "Для отмены нажмите кнопку ниже.",
+            )
+            markup = redeem_markup(data["token"], custom=True)
+        elif choice in {"all", "none"}:
+            view = await submit(query, state, data, limit if choice == "all" else 0)
+        else:
+            await query.answer("Неизвестное действие.")
             return
-
-        if redeemed_bonus > product_price:
-            redeemed_bonus = product_price
-
-        purchase_id_new = await create_purchase_request(
-            async_session_maker,
-            service,
-            user_id,
-            product,
-            redeemed_bonus,
-            redis,
-            callback=callback,
-        )
-
-        await make_admin_confirm_message(
-            purchase_id_new,
-            product,
-            product_price,
-            redeemed_bonus,
-            admin_ids,
-            user_id,
-            redis,
-            callback=callback,
-        )
+        await query.message.edit_text(rich_message=view, reply_markup=markup)
+        await query.answer()
 
     @router.message()
-    async def on_user_custom_amount(message: types.Message):
-        user_id = message.from_user.id
-        user_key = f"user:custom:{user_id}"
-        product_id = await get_product_id(redis, user_key)
-
-        if not product_id:
+    async def custom(message: Message, state: FSMContext):
+        data = await state.get_data()
+        if not data.get("custom"):
+            await message.answer_rich(card("Меню", "Откройте /catalog или /profile."))
             return
-
-        amt = await get_bonus_value_from_message(message)
-
-        product, product_price, user_bonus = await check_balance_or_product(
-            async_session_maker, service, message, product_id, redis, user_id, user_key
-        )
-
-        if amt > product_price:
-            await message.reply(
-                f"Нельзя списать больше, чем стоимость товара ({product_price}₽). Отправьте число не больше {product_price}."
+        text = (message.text or "").strip()
+        limit = min(data["balance"], data["item"]["price"])
+        if (
+            not text.isascii()
+            or not text.isdecimal()
+            or len(text) > 10
+            or int(text) > limit
+        ):
+            await message.answer_rich(
+                card(
+                    "Проверьте сумму",
+                    f"Введите целое число от 0 до {limit} или отправьте /cancel.",
+                )
             )
             return
+        await message.answer_rich(await submit(message, state, data, int(text)))
 
-        if amt > user_bonus:
-            await message.reply(
-                f"У вас недостаточно бонусов. Доступно: {user_bonus}. Отправьте число не больше {user_bonus}."
-            )
-            return
-
-        purchase_id_new = await create_purchase_request(
-            async_session_maker,
-            service,
-            user_id,
-            product,
-            amt,
-            redis,
-            user_key,
-            message=message,
-        )
-
-        await make_admin_confirm_message(
-            purchase_id_new,
-            product,
-            product_price,
-            amt,
-            admin_ids,
-            user_id,
-            redis,
-            user_key,
-            message=message,
-        )
+    @router.callback_query()
+    async def outdated(query: CallbackQuery):
+        await query.answer("Откройте меню заново через /start.")
 
     return router

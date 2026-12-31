@@ -1,0 +1,218 @@
+import os
+from datetime import UTC, datetime
+from secrets import randbelow
+from unittest.mock import AsyncMock
+
+import pytest
+from aiogram.methods import AnswerCallbackQuery, EditMessageText, SendRichMessage
+from aiogram.types import CallbackQuery, Chat, Message, Update, User
+
+from app.config import Settings
+from app.factory import create_app
+from app.keyboards.catalog import CatalogCB
+from app.views import card
+
+
+def test_settings_and_escaping():
+    cfg = Settings(
+        _env_file=None, ADMINS="12, 12 23", BOT_TOKEN="secret", DB_DSN="private"
+    )
+    assert cfg.admin_ids() == (12, 23)
+    assert "secret" not in repr(cfg) and "private" not in repr(cfg)
+    cfg.ADMINS = "12,broken"
+    with pytest.raises(ValueError):
+        cfg.admin_ids()
+    assert card("<b>&").html == "<h2>&lt;b&gt;&amp;</h2>"
+
+
+@pytest.fixture
+async def chat(request):
+    if not os.getenv("TEST_DATABASE_URL") or not os.getenv("TEST_REDIS_URL"):
+        pytest.skip("Set TEST_DATABASE_URL and TEST_REDIS_URL")
+    customer = randbelow(10**12) + 1000
+    admin = customer + 1
+    settings = Settings(
+        _env_file=None,
+        BOT_TOKEN="999000:test",
+        DB_DSN=os.environ["TEST_DATABASE_URL"],
+        REDIS_DSN=os.environ["TEST_REDIS_URL"],
+        ADMINS="" if getattr(request, "param", None) == "disabled" else str(admin),
+    )
+    async with create_app(settings) as (bot, dp):
+        mock = AsyncMock()
+        bot.session.make_request = mock
+
+        async def send(value, *, uid=customer, callback=False, group=False):
+            user = User(id=uid, first_name="Demo", is_bot=False)
+            message = Message(
+                message_id=7,
+                date=datetime.now(UTC),
+                chat=Chat(
+                    id=uid if not group else -10, type="group" if group else "private"
+                ),
+                from_user=user,
+                text=value,
+            )
+            event = Update(update_id=1, message=message)
+            if callback:
+                event = Update(
+                    update_id=2,
+                    callback_query=CallbackQuery(
+                        id="cb",
+                        from_user=user,
+                        chat_instance="test",
+                        message=message,
+                        data=value,
+                    ),
+                )
+            mock.reset_mock()
+            await dp.feed_update(bot, event)
+            methods = [call.args[1] for call in mock.await_args_list]
+            for method in methods:
+                if isinstance(method, AnswerCallbackQuery):
+                    continue
+                assert isinstance(method, (SendRichMessage, EditMessageText))
+                assert method.rich_message.html.startswith("<h2>")
+                assert "Ошибка</h2>" not in method.rich_message.html
+            return methods
+
+        yield send, customer, admin
+
+
+def button(method, row=0, column=0):
+    return method.reply_markup.inline_keyboard[row][column].callback_data
+
+
+async def product(send):
+    (root,) = await send("/catalog")
+    category, _ = await send(button(root), callback=True)
+    view, _ = await send(button(category), callback=True)
+    return view
+
+
+async def test_checkout(chat):
+    send, uid, admin = chat
+    await send("/start")
+    await send(f"/add_bonus_points {uid} 100", uid=admin)
+    (profile,) = await send("/profile")
+    assert "<b>100</b>" in profile.rich_message.html
+    view = await product(send)
+    _prompt, _ = await send(button(view, 1), callback=True)
+    for invalid in ("-1", "abc", "101", "9" * 100):
+        (reply,) = await send(invalid)
+        assert "Проверьте сумму" in reply.rich_message.html
+    request, summary = await send("75")
+    assert request.chat_id == admin
+    assert "Заявка создана" in summary.rich_message.html
+    receipt, _, edited = await send(button(request), uid=admin, callback=True)
+    assert receipt.chat_id == uid and "Списано · 75" in edited.rich_message.html
+    (duplicate,) = await send(button(request), uid=admin, callback=True)
+    assert "уже обработана" in duplicate.text
+    (profile,) = await send("/profile")
+    assert "<b>25</b>" in profile.rich_message.html
+    history, _ = await send(button(profile, 0, 1), callback=True)
+    assert "iPhone" in history.rich_message.html
+
+
+async def test_access_and_cancel(chat):
+    send, _uid, admin = chat
+    assert await send("/profile", group=True) == []
+    for name in (
+        "commands",
+        "health",
+        "broadcast",
+        "reload_catalog",
+        "reload_ranks",
+        "add_rank_points",
+        "add_bonus_points",
+        "pending",
+    ):
+        (reply,) = await send("/" + name)
+        assert "Доступ запрещён" in reply.rich_message.html
+    (denied,) = await send(
+        CatalogCB(action="admin_confirm", purchase_id="test").pack(), callback=True
+    )
+    assert "Доступ запрещён" in denied.text
+    (health,) = await send("/health", uid=admin)
+    assert health.rich_message.html.count("работает") == 2
+    view = await product(send)
+    prompt, _ = await send(button(view, 1), callback=True)
+    cancelled, _ = await send(button(prompt), callback=True)
+    assert "отменена" in cancelled.rich_message.html
+    (stale,) = await send(button(view), callback=True)
+    assert "устарела" in stale.text
+    (menu,) = await send("0")
+    assert "Меню" in menu.rich_message.html
+
+
+async def test_no_redemption(chat):
+    send, _uid, admin = chat
+    view = await product(send)
+    order, _summary, _ = await send(button(view), callback=True)
+    ref = CatalogCB.unpack(button(order)).purchase_id
+    (recovered,) = await send("/pending " + ref, uid=admin)
+    assert button(recovered) == button(order)
+    receipt, _, _ = await send(button(order), callback=True, uid=admin)
+    assert "<b>800</b>" in receipt.rich_message.html
+
+
+async def test_replayed_admin_message_credits_once(chat):
+    send, uid, admin = chat
+    await send("/start")
+    for _ in range(2):
+        await send(f"/add_bonus_points {uid} 200", uid=admin)
+    (profile,) = await send("/profile")
+    assert "<b>200</b>" in profile.rich_message.html
+
+
+async def test_old_choice_cannot_submit_after_custom_prompt(chat):
+    send, _, _ = chat
+    view = await product(send)
+    await send(button(view, 1), callback=True)
+    response = await send(button(view), callback=True)
+    assert len(response) == 1 and isinstance(response[0], AnswerCallbackQuery)
+
+
+async def test_recover_customer_request(chat):
+    send, _, _ = chat
+    view = await product(send)
+    order, _, _ = await send(button(view), callback=True)
+    ref = CatalogCB.unpack(button(order)).purchase_id
+    (recovery,) = await send("/orders")
+    assert ref in recovery.rich_message.html
+
+
+@pytest.mark.parametrize("chat", ["disabled"], indirect=True)
+async def test_empty_admin_list_disables_all_privileges(chat):
+    send, _, admin = chat
+    (denied,) = await send("/commands", uid=admin)
+    assert "Доступ запрещён" in denied.rich_message.html
+    (refused,) = await send(
+        CatalogCB(action="admin_confirm", purchase_id="test").pack(),
+        uid=admin,
+        callback=True,
+    )
+    assert "Доступ запрещён" in refused.text
+    view = await product(send)
+    result, _ = await send(button(view), callback=True)
+    assert "приостановлен" in result.rich_message.html
+    (orders,) = await send("/orders")
+    assert "Нет заявок" in orders.rich_message.html
+
+
+async def test_maximum_and_empty_history(chat):
+    send, uid, admin = chat
+    (profile,) = await send("/profile")
+    empty, _ = await send(button(profile, 0, 1), callback=True)
+    assert "Здесь появятся" in empty.rich_message.html
+    await send(f"/add_bonus_points {uid} 500", uid=admin)
+    view = await product(send)
+    order, _, _ = await send(button(view, 0, 1), callback=True)
+    receipt, _, _ = await send(button(order), callback=True, uid=admin)
+    assert "Списано · 500" in receipt.rich_message.html
+    (profile,) = await send("/profile")
+    assert "Бонусы · <b>0</b>" in profile.rich_message.html
+    rank, _ = await send(button(profile), callback=True)
+    assert "Золото" in rank.rich_message.html
+    (orders,) = await send("/orders")
+    assert "Нет заявок" in orders.rich_message.html

@@ -1,20 +1,17 @@
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
-from app.handlers.callbacks_user import UserProfileCallback
+from aiogram.filters.callback_data import CallbackData
+from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-user_profile_keyboard = InlineKeyboardMarkup(
-    inline_keyboard=[
-        [
-            InlineKeyboardButton(
-                text="Прогресс ранга",
-                callback_data=UserProfileCallback(action="rank_progress").pack(),
-            ),
-            InlineKeyboardButton(
-                text="История покупок",
-                callback_data=UserProfileCallback(action="purchase_history").pack(),
-            ),
-        ],
-        [
-            InlineKeyboardButton(text="Помощь", url="https://t.me/your_support_bot"),
-        ],
-    ]
-)
+
+class ProfileCB(CallbackData, prefix="user_profile"):
+    action: str
+
+
+def profile_markup(back=False):
+    kb = InlineKeyboardBuilder()
+    if back:
+        kb.button(text="‹ Мой профиль", callback_data=ProfileCB(action="profile"))
+    else:
+        kb.button(text="Мой ранг", callback_data=ProfileCB(action="rank_progress"))
+        kb.button(text="Покупки", callback_data=ProfileCB(action="purchase_history"))
+        kb.button(text="Как работают бонусы", callback_data=ProfileCB(action="help"))
+    return kb.adjust(2).as_markup()

@@ -1,82 +1,43 @@
-from types import SimpleNamespace
-from pathlib import Path
-import logging
+from contextlib import AsyncExitStack, asynccontextmanager
+
 from aiogram import Bot, Dispatcher
-from aiogram.fsm.storage.memory import MemoryStorage
-from aiogram.client.default import DefaultBotProperties
-from aiogram.enums import ParseMode
+from aiogram.fsm.storage.base import DefaultKeyBuilder
+from aiogram.fsm.storage.redis import RedisStorage
+from sqlalchemy import text
 
-from .config import settings
+from .config import Settings
+from .handlers import router
+from .services.catalog import Catalog
 from .services.db import make_engine_and_session
-from .services.redis import make_redis
 from .services.ranks import RanksStore
-from .services.catalog import CatalogService
-
-log = logging.getLogger(__name__)
 
 
-async def create_app() -> SimpleNamespace:
-    bot = Bot(
-        token=settings.BOT_TOKEN,
-        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
-    )
-
-    dp = Dispatcher(storage=MemoryStorage())
-    engine, async_session_maker = make_engine_and_session(settings.DB_DSN)
-
-    redis = None
-    try:
-        redis = await make_redis(settings.REDIS_DSN)
-        log.info("Connected to Redis: %s", settings.REDIS_DSN)
-    except Exception as e:
-        log.warning("Redis unavailable at startup: %s", e)
-        redis = None
-
-    ranks = RanksStore(redis=redis)
-    ranks_file = Path(settings.RANKS_FILE)
-    try:
-        await ranks.load_from_file(ranks_file)
-        log.info("Loaded ranks from %s", ranks_file)
-    except Exception as e:
-        log.exception("Failed to load ranks: %s", e)
-
-    admin_ids = settings.admin_ids()
-
-    catalog_file = Path(settings.CATALOG_FILE)
-    catalog = CatalogService(admin_ids=admin_ids, catalog_file=catalog_file)
-    try:
-        await catalog.load_from_file(catalog_file)
-        log.info("Loaded catalog from %s", catalog_file)
-    except Exception as e:
-        log.exception("Failed to load catalog: %s", e)
-
-    try:
-        from .handlers import register_handlers
-
-        register_handlers(
-            dp,
-            ranks,
-            async_session_maker,
-            redis=redis,
-            admin_ids=admin_ids,
-            ranks_file=ranks_file,
-            engine=engine,
-            catalog=catalog,
-            catalog_file=catalog_file,
+@asynccontextmanager
+async def create_app(settings: Settings):
+    admins = settings.admin_ids()
+    catalog = Catalog(settings.CATALOG_FILE)
+    await catalog.reload()
+    ranks = RanksStore()
+    await ranks.load_from_file(settings.RANKS_FILE)
+    async with AsyncExitStack() as stack:
+        bot = await stack.enter_async_context(
+            Bot(settings.BOT_TOKEN.get_secret_value())
         )
-    except Exception as e:
-        log.warning("Could not auto-register handlers: %s", e)
-
-    await bot.delete_webhook(drop_pending_updates=True)
-
-    ns = SimpleNamespace(
-        bot=bot,
-        dp=dp,
-        engine=engine,
-        async_session_maker=async_session_maker,
-        ranks=ranks,
-        redis=redis,
-        admin_ids=admin_ids,
-        catalog=catalog,
-    )
-    return ns
+        engine, sessions = make_engine_and_session(settings.DB_DSN.get_secret_value())
+        stack.push_async_callback(engine.dispose)
+        async with sessions() as session:
+            await session.execute(text("SELECT 1 FROM users LIMIT 1"))
+        storage = RedisStorage.from_url(
+            settings.REDIS_DSN.get_secret_value(),
+            key_builder=DefaultKeyBuilder(with_bot_id=True),
+            data_ttl=600,
+            state_ttl=600,
+            connection_kwargs={"socket_connect_timeout": 3, "socket_timeout": 5},
+        )
+        stack.push_async_callback(storage.close)
+        await storage.redis.ping()
+        dp = Dispatcher(storage=storage, events_isolation=storage.create_isolation())
+        dp.include_router(
+            router(sessions, admins, catalog, ranks, settings.RANKS_FILE, storage.redis)
+        )
+        yield bot, dp
