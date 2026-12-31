@@ -1,6 +1,6 @@
 # Эксплуатация Loyo
 
-[Главная](../README.md) · [Пример конфигурации](../.env.template)
+[Главная](../README.md) · [Пример конфигурации](../deploy/.env.template)
 
 ## Перед открытием
 
@@ -9,6 +9,9 @@
 - Проверьте [путь кассира](cashier.md) на тестовых данных. Убедитесь, что обычному покупателю закрыта команда `/commands`.
 
 ## Обновление действующего магазина
+
+Новые установки получают `LOYO_POSTGRES_MAJOR=19` через `make create-env`. Для прежних файлов `.env` без этой переменной Compose сохраняет PostgreSQL 15. Оставьте версию текущего тома до переноса данных. Для перехода на 19 восстановите проверенный дамп в отдельном новом томе PostgreSQL 19, сверьте баланс и историю, затем переключите приложение. Сохраните исходный том для отката.
+
 
 1. Сохраните имя проекта Compose и том PostgreSQL. Остановите приём заявок и выполните `docker compose stop bot` со старой конфигурацией. Создайте резервную копию и проверьте восстановление в отдельной базе. Для стандартного имени БД подходит команда ниже. Храните дамп вне репозитория.
 
@@ -61,20 +64,20 @@
 
 ## Разработка
 
-Нужны uv, Python 3.13 или 3.14 и доступные с хоста PostgreSQL и Redis. Порты сервисов Compose наружу не опубликованы. Задайте локальные адреса DB_DSN и REDIS_DSN в .env. Для PostgreSQL используйте драйвер postgresql+asyncpg.
+Нужны uv 0.14.0, Python 3.13–3.15 и доступные с хоста PostgreSQL и Redis. Порты сервисов Compose наружу не опубликованы. Задайте локальные адреса DB_DSN и REDIS_DSN в .env. Для PostgreSQL используйте драйвер postgresql+asyncpg.
 
 ```sh
 uv sync --locked
-uv run --env-file .env alembic upgrade head
-uv run --env-file .env python app_run.py
+uv run --env-file .env alembic -c db/alembic.ini upgrade head
+uv run --env-file .env python -m loyo
 ```
 
 Тесты с подключением к сервисам записывают данные. Выделите для них отдельную пустую базу и Redis, задайте TEST_DATABASE_URL и TEST_REDIS_URL. Без этих переменных интеграционные проверки будут пропущены.
 
 ```sh
 export DATABASE_URL="${TEST_DATABASE_URL:?}"
-uv run --locked alembic upgrade head
-uv run --locked alembic check
+uv run --locked alembic -c db/alembic.ini upgrade head
+uv run --locked alembic -c db/alembic.ini check
 make lint
 make test
 ```

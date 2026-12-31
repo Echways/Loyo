@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services.catalog import Catalog
+from loyo.services.catalog import Catalog
 
 
 async def test_catalog_reload(tmp_path):

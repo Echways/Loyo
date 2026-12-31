@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from app.services.db import make_engine_and_session
-from app.services.ranks import RanksStore
+from loyo.services.ranks import RanksStore
+from loyo.storage.db import make_engine_and_session
 
 
 @pytest.fixture

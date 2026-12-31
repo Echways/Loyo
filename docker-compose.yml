@@ -1,6 +1,8 @@
 services:
   bot:
-    build: .
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
     env_file: ${ENV_FILE:-.env}
     depends_on:
       migrate:
@@ -12,7 +14,9 @@ services:
     restart: unless-stopped
 
   migrate:
-    build: .
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
     environment:
       DATABASE_URL: ${DB_DSN:?Set DB_DSN}
     command: ["alembic", "upgrade", "head"]
@@ -21,10 +25,11 @@ services:
         condition: service_healthy
 
   db:
-    image: postgres:15-alpine
+    image: postgres:${LOYO_POSTGRES_MAJOR:-15}-alpine
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
       POSTGRES_DB: bot_db
+      PGDATA: /var/lib/postgresql/data
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -34,7 +39,7 @@ services:
       retries: 20
 
   redis:
-    image: redis:7-alpine
+    image: redis:8.12-alpine
     volumes:
       - redisdata:/data
     healthcheck:

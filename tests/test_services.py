@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from app.services.ranks import RanksStore
+from loyo.services.ranks import RanksStore
 
 
 @pytest.mark.asyncio

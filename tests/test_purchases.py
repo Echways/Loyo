@@ -4,9 +4,9 @@ from secrets import randbelow
 import pytest
 from sqlalchemy import select
 
-from app.models.purchase import Pending, PurchaseHistory
-from app.models.user import User
-from app.services.purchases import confirm, create
+from loyo.services.purchases import confirm, create
+from loyo.storage.models.purchase import Pending, PurchaseHistory
+from loyo.storage.models.user import User
 
 pytestmark = pytest.mark.asyncio
 
