@@ -6,7 +6,7 @@ from aiogram.types import InputRichMessage
 def card(title: str, *paragraphs: str) -> InputRichMessage:
     body = "".join(f"<p>{line}</p>" for line in paragraphs if line)
     return InputRichMessage(
-        html=f"<h2>{escape(title)}</h2>{body}", skip_entity_detection=True
+        html=f"<h2>{escape(title)}</h2>{body}", skip_entity_detection=False
     )
 
 
@@ -38,7 +38,7 @@ def receipt(order, title):
     spent = order.payload["price"] - order.price
     return card(
         title,
-        f"<b>{escape(order.product_title)}</b>",
+        f"<b>{escape(order.product_title or 'Товар')}</b>",
         f"Покупатель · <code>{order.user_id}</code>",
         f"Цена · {money(order.payload['price'])}",
         f"Бонусы к списанию · {spent}"
@@ -47,7 +47,7 @@ def receipt(order, title):
         f"К оплате · <b>{money(order.price)}</b>"
         if order.status == "waiting"
         else f"Оплачено · <b>{money(order.price)}</b>",
-        f"Заявка · <code>{order.purchase_id}</code>",
+        f"Заявка · <code>{escape(order.purchase_id)}</code>",
         "Подтвердите только после оплаты."
         if order.status == "waiting"
         else f"Начислено бонусов · <b>{order.awarded_points}</b>",

@@ -142,7 +142,15 @@ def admin_router(sessions, admins, catalog, ranks, ranks_file, redis):
                 try:
                     rank = cmd == "add_rank_points"
                     async with sessions.begin() as s:
-                        total = await adjust(s, uid, delta, rank=rank)
+                        total = await adjust(
+                            s,
+                            uid,
+                            delta,
+                            rank=rank,
+                            bot_id=message.bot.id,
+                            admin_id=message.from_user.id,
+                            message_id=message.message_id,
+                        )
                     view = card(
                         "Очки ранга" if rank else "Бонусы",
                         f"ID · <code>{uid}</code>",

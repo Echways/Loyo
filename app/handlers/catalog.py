@@ -52,6 +52,7 @@ def catalog_router(sessions, admins, catalog):
             await state.clear()
             return card("Товар изменился", "Проверьте цену в /catalog.")
         if not admins:
+            await state.clear()
             return card("Приём заявок приостановлен", "Обратитесь на кассу.")
         try:
             async with sessions.begin() as s:
@@ -94,6 +95,9 @@ def catalog_router(sessions, admins, catalog):
             await query.answer("Карточка устарела. Откройте /catalog.", show_alert=True)
             return
         choice = callback_data.choice
+        if data.get("custom") and choice != "cancel":
+            await query.answer("Введите сумму или отмените покупку.", show_alert=True)
+            return
         item = data["item"]
         limit = min(data["balance"], item["price"])
         markup = None

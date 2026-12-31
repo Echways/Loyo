@@ -28,11 +28,12 @@ def router(sessions, admins, catalog, ranks, ranks_file, redis):
         )
         if query := event.update.callback_query:
             await query.answer(
-                "Ошибка. Проверьте статус заявки перед повтором.", show_alert=True
+                "Ошибка. Проверьте заявки через /orders перед повтором.",
+                show_alert=True,
             )
         elif (message := event.update.message) and message.chat.type == "private":
             await message.answer_rich(
-                card("Ошибка", "Проверьте статус операции перед повтором.")
+                card("Ошибка", "Проверьте /orders и /profile перед повтором.")
             )
 
     root.include_routers(

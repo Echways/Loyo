@@ -63,9 +63,11 @@ async def confirm(
         or record.status != "waiting"
         or record.user_id != order.user_id
         or record.price != order.price
+        or record.product_id != order.product_id
+        or record.payload != order.payload
     ):
         raise ValueError("Проверьте историю заявки.")
-    original = (order.payload or {}).get("price")
+    original = order.payload.get("price") if isinstance(order.payload, dict) else None
     paid = order.price
     if (
         type(original) is not int

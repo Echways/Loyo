@@ -42,7 +42,7 @@ class RanksStore:
                         "Rank max_points must be greater than or equal to min_points"
                     )
                 next_rank = ranks[index + 1]
-                if rank.max_points == 0 or next_rank.min_points != rank.max_points + 1:
+                if next_rank.min_points != rank.max_points + 1:
                     raise ValueError(
                         "Rank ranges must be contiguous and non-overlapping"
                     )

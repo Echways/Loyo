@@ -8,7 +8,7 @@ from aiogram.types import CallbackQuery, Message
 from app.keyboards.catalog import catalog_markup
 from app.keyboards.inline import ProfileCB, profile_markup
 from app.keyboards.reply import index_reply_kb
-from app.repos.purchase import history
+from app.repos.purchase import history, waiting
 from app.repos.user import account
 from app.views import card, money, profile
 
@@ -28,9 +28,22 @@ def user_router(sessions, catalog, ranks):
             card(
                 "Loyo",
                 "Выберите товар и покажите номер заявки на кассе.",
-                "В профиле доступны бонусы, ранг и история покупок.",
+                "В профиле доступны бонусы, ранг и история покупок. Заявки в ожидании · /orders",
             ),
             reply_markup=index_reply_kb,
+        )
+
+    @router.message(Command("orders"))
+    async def orders(message: Message, state: FSMContext):
+        await state.clear()
+        async with sessions() as session:
+            rows = await waiting(session, message.from_user.id)
+        items = [
+            f"<b>{escape(row.product_title or 'Товар')}</b> · {money(row.price or 0)} · <code>{escape(row.purchase_id)}</code>"
+            for row in rows
+        ]
+        await message.answer_rich(
+            card("Заявки в ожидании", *(items or ["Нет заявок в ожидании."]))
         )
 
     @router.message(Command("profile"))
