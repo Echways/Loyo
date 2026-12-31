@@ -1,1 +1,1 @@
-Generic single-database configuration.
+PostgreSQL migrations and rollback instructions: ../docs/operations.md

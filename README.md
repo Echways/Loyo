@@ -1,91 +1,51 @@
-# Loyo - Telegram loyalty program bot
+# Loyo
 
-[![CI](https://img.shields.io/github/actions/workflow/status/Echways/telegram-loyalty-program-bot/ci.yml?branch=main)](https://github.com/)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Docker](https://img.shields.io/badge/docker-ready-blue)](https://www.docker.com/)
-[![Redis](https://img.shields.io/badge/cache-Redis-orange)](https://redis.io/)
-[![SQLAlchemy](https://img.shields.io/badge/orm-SQLAlchemy-blueviolet)](https://www.sqlalchemy.org/)
-[![Aiogram](https://img.shields.io/badge/framework-Aiogram-brightgreen)](https://docs.aiogram.dev/)
+[![CI](https://github.com/Echways/Loyo/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Echways/Loyo/actions/workflows/ci.yml)
 
----
+Бот программы лояльности для офлайн-магазина. Покупатель выбирает товар в личном чате и показывает номер заявки на кассе. Кассир принимает оплату вне Telegram и подтверждает её в боте. Баланс и история обновляются одной транзакцией PostgreSQL.
 
-> **Классика и надёжность + взгляд в будущее.**  
-> Этот проект — реализация Telegram-бота с профилем пользователя и программой лояльности для офлайн-магазинов. Простая архитектура, проверенные библиотеки и готовая Docker-окружение делают проект пригодным и для небольших магазинов, и для пилотов в больших системах.
+| Профиль | Выбор списания | Касса |
+| --- | --- | --- |
+| ![Баланс и ранг](docs/profile.png) | ![Цена и кнопки списания](docs/product.png) | ![Сумма к оплате и номер заявки](docs/approval.png) |
 
----
+Скриншоты локального предпросмотра карточек и клавиатур на демонстрационных данных. Внешний вид зависит от клиента Telegram.
 
-## Возможности
+## Запуск через Docker Compose
 
-- Регистрация и профиль пользователя (Telegram).
-- Система рангов (ранги хранятся в `data/ranks.json`).
-- Каталог категорий и товаров (`data/catalog.json`).
-- Начисление и списание бонусов при покупке (поддержка выбора списания бонусов пользователем).
-- История покупок (после подтверждения администратором).
-- Подтверждение оплат администраторами (поддерживает inline-кнопки).
-- Поддержка резервирования/временных покупок (Pending purchases).
-- Поддержка Redis для кеша/состояния и PostgreSQL через SQLAlchemy.
-- Миграции базы данных через Alembic.
-- Docker для быстрого развёртывания.
+Для нового магазина нужны Docker Compose v2, Make и токен от [BotFather](https://t.me/BotFather). Для действующего магазина сначала прочитайте [порядок обновления](docs/operations.md).
 
----
+```sh
+git clone git@github.com:Echways/Loyo.git
+cd Loyo
+make create-env
+```
 
-## Быстрый запуск (Docker)
-1. Клонируйте репозиторий:
-   
-   ```bash
-   git clone git@github.com:Echways/telegram-loyalty-program-bot.git
-   cd telegram-loyalty-program-bot
-   ```
-2. Создайте файл `.env` рядом с `docker-compose.yml` и заполните обязательные переменные (ниже пример):
+Заполните три поля в локальном файле `.env`.
 
-   ```
-   BOT_TOKEN=123:abc-def
-   DB_DSN=postgresql+asyncpg://postgres:postgres@db:5432/bot_db
-   RANKS_FILE=./data/ranks.json
-   CATALOG_FILE=./data/catalog.json
-   REDIS_DSN=redis://redis:6379/0
-   ADMINS=123456789  # comma separated list of admin Telegram IDs e.g. "12345,67890"
-   ```
-3. Поднимите контейнеры:
-   
-   ```sh
-   chmod +x scripts/migrate.sh
-   make full
-   ```
-## Локальный запуск
+| Поле | Значение |
+| --- | --- |
+| BOT_TOKEN | Токен бота |
+| POSTGRES_PASSWORD | Уникальный пароль. Для шаблона DSN подойдёт результат `openssl rand -hex 32` |
+| ADMINS | Числовые Telegram ID кассиров через запятую. Пустое поле отключает управление и приём заявок |
 
-1. Клонируйте репозиторий:
-   
-   ```bash
-   git clone git@github.com:Echways/Loyo.git
-   cd Loyo
-   ```
-3. Установите зависимости через Poetry:
+```sh
+make start
+make ps
+make logs-bot
+```
 
-   ```sh
-   pip install poetry
-   poetry install --only main
-   ```
-4. Создайте файл `.env` и заполните обязательные переменные (ниже пример):
+Compose запускает PostgreSQL 15 и Redis 7, применяет миграции и запускает один экземпляр бота. Каждый кассир должен первым отправить боту `/start`, затем проверить `/health`. Команда `make down` останавливает сервисы с сохранением томов.
 
-   ```
-   BOT_TOKEN=123:abc-def
-   DB_DSN=postgresql+asyncpg://postgres:postgres@db:5432/bot_db
-   RANKS_FILE=./data/ranks.json
-   CATALOG_FILE=./data/catalog.json
-   REDIS_DSN=redis://redis:6379/0
-   ADMINS=123456789  # comma separated list of admin Telegram IDs e.g. "12345,67890"
-   ```
-5. Примените alembic миграции:
-   
-   ```sh
-   export DATABASE_URL={Ваша DB_DSN}
-   alembic upgrade head
-   ```
-6. Запустите бот:
+## Покупка
 
-   ```sh
-   python3 app_run.py
-   ```
-   
+1. Откройте `/profile` для просмотра бонусов, ранга и десяти последних покупок.
+2. В `/catalog` выберите товар. Можно оплатить полную стоимость, списать максимум или ввести целое число бонусов. Один бонус равен одному рублю.
+3. До создания заявки ввод можно отменить через `/cancel`. Состояние выбора хранится в Redis 10 минут. Новая карточка заменяет предыдущую.
+4. Покажите номер заявки кассиру. Заявка не резервирует бонусы. Баланс проверяется повторно при подтверждении.
+5. Кассир сверяет номер и сумму, принимает оплату и нажимает «Подтвердить оплату». Если уведомление потерялось, заявку можно открыть через `/pending номер`.
+
+За покупку без списания начисляется кешбэк по рангу на момент подтверждения. Сумма округляется вниз до целого бонуса, минимум один при положительной ставке. Ставка 0% даёт ноль. За каждые 100 ₽ фактической оплаты начисляется очко ранга, минимум одно за покупку, включая полное списание.
+
+При ранге «Серебро» покупка за 1 500 ₽ даёт 45 бонусов и 15 очков ранга. При списании 200 бонусов к оплате останется 1 300 ₽, начислятся 13 очков ранга и ноль бонусов.
+
+[Настройка, команды, обновление и тесты](docs/operations.md) · [Лицензия](LICENSE)
